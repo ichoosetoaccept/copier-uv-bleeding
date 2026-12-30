@@ -281,7 +281,24 @@ _tasks:
   # here. A plain `uv run` re-locks against it, dropping every dependency the
   # project added, and `_skip_if_exists` keeps that lock (DOT-677). Without a lock
   # there is nothing to lose, and `--frozen` would fail the update.
-  - command: "if [ -e .git ]; then if [ -f uv.lock ]; then uv run --frozen prek install; else uv run prek install; fi; fi"
+  #
+  # `--git-dir` makes prek write hook files. On Git 2.54+ a plain `prek install`
+  # (0.6.1+) registers the hooks in git's config instead. Copier switches off hook
+  # files only (`core.hooksPath`) when it runs `git checkout` to merge a conflicting
+  # file, so a registered post-checkout hook fires there and aborts the update;
+  # GitButler never runs registered hooks at all (DOT-1281).
+  #
+  # prek refuses to write files while hooks are registered, so both scopes are
+  # cleared first. Older prek has no `--scope` and never registers, hence `|| true`.
+  - command: |
+      if [ -e .git ]; then
+        frozen=""
+        if [ -f uv.lock ]; then frozen="--frozen"; fi
+        for scope in repo worktree; do
+          uv run $frozen prek uninstall --scope "$scope" >/dev/null 2>&1 || true
+        done
+        uv run $frozen prek install --git-dir "$(git rev-parse --git-common-dir)"
+      fi
     when: "{{ _copier_operation in ('update', 'recopy') }}"
   # GitHub repo settings — idempotent. Only where the project has its own .git:
   # without one (a fresh copy, copier's temp renders) `gh repo view` walks up to
@@ -290,7 +307,7 @@ _tasks:
   - command: "[ -e .git ] && command -v gh >/dev/null && gh repo view --json nameWithOwner -q .nameWithOwner >/dev/null 2>&1 && gh repo edit --delete-branch-on-merge --enable-auto-merge && echo '✓ Enabled delete-branch-on-merge and auto-merge' || true"
     when: "{{ repository_provider == 'github.com' }}"
   # Copy — setup instructions
-  - command: "printf '\\n🎉 Project created!\\n\\n  ✓ Dependencies installed\\n\\nTo finish setup:\\n  git init && uv run prek install && uv run prek update\\n  Create your source files in src/ and tests/\\n'"
+  - command: "printf '\\n🎉 Project created!\\n\\n  ✓ Dependencies installed\\n\\nTo finish setup:\\n  git init && uv run prek install --git-dir .git && uv run prek update\\n  Create your source files in src/ and tests/\\n'"
     when: "{{ _copier_operation == 'copy' }}"
   # Update — confirms what copier itself did and names the next steps. Same .git
   # guard as above: only fire in the destination, never in the temp render dirs.

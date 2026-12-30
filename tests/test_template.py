@@ -2038,7 +2038,7 @@ class TestIntegration:
         Reproduces the exact user flow from a fresh folder:
             copier copy ... && cd <dest>
             uv sync
-            git init && uv run prek install && uv run prek update
+            git init && uv run prek install --git-dir .git && uv run prek update
             git add -A && git commit -m "feat: init commit"
 
         Originally added as a regression test for DOT-491 (pytest-testmon hook exited 5
@@ -2069,13 +2069,15 @@ class TestIntegration:
             capture_output=True,
         )
         install = subprocess.run(
-            ["uv", "run", "prek", "install"],
+            ["uv", "run", "prek", "install", "--git-dir", ".git"],
             cwd=project,
             capture_output=True,
             text=True,
             check=False,
         )
         assert install.returncode == 0, f"prek install failed: {install.stderr}"
+        # Files, not `hook.*` entries in git's config: GitButler runs only files (DOT-1281).
+        assert (project / ".git" / "hooks" / "pre-commit").is_file(), "prek wrote no pre-commit hook file"
         update = subprocess.run(
             ["uv", "run", "prek", "update"],
             cwd=project,

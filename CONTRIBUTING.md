@@ -26,7 +26,7 @@ Then clone the repository, install Python dependencies, and set up git hooks:
 git clone https://github.com/detailobsessed/copier-uv-bleeding
 cd copier-uv-bleeding
 poe setup       # installs Python dependencies (uv sync)
-prek install    # installs git hooks
+prek install --git-dir .git    # installs git hooks as files, which GitButler needs
 ```
 
 ## Running tests
