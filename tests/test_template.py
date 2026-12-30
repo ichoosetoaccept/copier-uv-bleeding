@@ -2031,6 +2031,21 @@ class TestIntegration:
         assert "TOTAL" in output, f"coverage terminal report was not written:\n{output}"
         assert (project / "htmlcov" / "index.html").exists(), "coverage HTML report was not written"
 
+    @pytest.mark.parametrize(
+        ("global_config", "install"),
+        [("", "uv run prek install --git-dir .git &&"), ("[core]\n\thooksPath = ~/hooks\n", "uv run prek install &&")],
+        ids=["default", "core.hooksPath"],
+    )
+    def test_setup_instructions_install_hooks_git_runs(self, tmp_path: Path, global_config: str, install: str) -> None:
+        """git ignores the files `--git-dir` writes when `core.hooksPath` is set."""
+        tasks = yaml.safe_load((REPO_ROOT / "copier.yml").read_text())["_tasks"]
+        (command,) = [t["command"] for t in tasks if isinstance(t, dict) and "Project created!" in t["command"]]
+        config = tmp_path / "gitconfig"
+        config.write_text(global_config)
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}
+        result = subprocess.run(["sh", "-c", command], cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
+        assert install in result.stdout
+
     @pytest.mark.slow
     def test_first_commit_succeeds_with_prek_hooks(self, tmp_path: Path, copier_defaults: dict) -> None:
         """First `git commit` on a freshly scaffolded project must succeed.

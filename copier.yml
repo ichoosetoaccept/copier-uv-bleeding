@@ -294,7 +294,9 @@ _tasks:
   #
   # prek refuses to write files while hooks are registered, so both scopes are
   # cleared first, with `uvx`: the project may lock a prek too old to know `--scope`
-  # while a newer one from Homebrew registered the hooks.
+  # while a newer one from Homebrew registered the hooks. `uninstall` also deletes
+  # prek's hook files, so it is pointed at the default directory, never at the one a
+  # custom `core.hooksPath` names: nothing here would put those files back.
   #
   # When `core.hooksPath` points elsewhere, git ignores the files `--git-dir` writes,
   # and a plain `prek install` registers the hooks again, so that install waits for
@@ -304,11 +306,12 @@ _tasks:
       if [ -e .git ]; then
         frozen=""
         if [ -f uv.lock ]; then frozen="--frozen"; fi
-        for scope in repo worktree; do
-          uvx "prek>=0.6.1" uninstall --scope "$scope" >/dev/null 2>&1 || true
-        done
         git_dir="$(git rev-parse --git-common-dir)"
         mkdir -p "$git_dir/hooks"
+        for scope in repo worktree; do
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd "$git_dir/hooks" && pwd)" \
+            uvx "prek>=0.6.1" uninstall --scope "$scope" >/dev/null 2>&1 || true
+        done
         if [ "$(git rev-parse --git-path hooks)" -ef "$git_dir/hooks" ]; then
           uv run $frozen prek install --git-dir "$git_dir"
         else
@@ -322,8 +325,12 @@ _tasks:
   # `-e`, not `-d`: in a git worktree `.git` is a file.
   - command: "[ -e .git ] && command -v gh >/dev/null && gh repo view --json nameWithOwner -q .nameWithOwner >/dev/null 2>&1 && gh repo edit --delete-branch-on-merge --enable-auto-merge && echo '✓ Enabled delete-branch-on-merge and auto-merge' || true"
     when: "{{ repository_provider == 'github.com' }}"
-  # Copy — setup instructions
-  - command: "printf '\\n🎉 Project created!\\n\\n  ✓ Dependencies installed\\n\\nTo finish setup:\\n  git init && uv run prek install --git-dir .git && uv run prek update\\n  Create your source files in src/ and tests/\\n'"
+  # Copy — setup instructions. With `core.hooksPath` set globally, git ignores the
+  # files `--git-dir` writes, so those users get the plain install.
+  - command: |
+      install="prek install --git-dir .git"
+      if git config --get core.hooksPath >/dev/null 2>&1; then install="prek install"; fi
+      printf '\n🎉 Project created!\n\n  ✓ Dependencies installed\n\nTo finish setup:\n  git init && uv run %s && uv run prek update\n  Create your source files in src/ and tests/\n' "$install"
     when: "{{ _copier_operation == 'copy' }}"
   # Update — confirms what copier itself did and names the next steps. Same .git
   # guard as above: only fire in the destination, never in the temp render dirs.

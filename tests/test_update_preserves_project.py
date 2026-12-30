@@ -559,3 +559,26 @@ def test_update_survives_hooks_registered_in_git_config(tmp_path: Path, before_c
     for hook in ("commit-msg", "post-checkout", "post-merge", "post-rewrite", "pre-commit"):
         assert f"hook.prek-managed-{hook}." not in registered, f"the update left {hook} registered in git's config"
         assert (project / ".git" / "hooks" / hook).is_file(), f"the update wrote no {hook} hook file"
+
+
+def _install_hook_files_in_custom_directory(project: Path) -> None:
+    """prek's hook files in a custom, untracked directory, plus registered hooks.
+
+    Untracked matters: copier puts a deleted file back when the project committed it.
+    """
+    _register_hooks_in_git_config(project)
+    assert _run(["git", "config", "core.hooksPath", ".git/custom-hooks"], project).returncode == 0
+    # 0.5.7 predates registering, so it writes files wherever `core.hooksPath` points.
+    result = _run(["uvx", "prek==0.5.7", "install"], project)
+    assert result.returncode == 0, f"prek install failed: {result.stderr}"
+    assert (project / ".git" / "custom-hooks" / "pre-commit").is_file(), "prek wrote no hook file to start from"
+
+
+@pytest.mark.slow
+def test_update_keeps_hook_files_in_a_custom_directory(tmp_path: Path) -> None:
+    """`prek uninstall` deletes files too, and nothing puts these back."""
+    project = tmp_path / "proj"
+    update = _generate_and_update(project, ANSWERS, customise=True, before_commit=_install_hook_files_in_custom_directory)
+    assert update.returncode == 0, f"copier update failed:\nstdout:\n{update.stdout}\nstderr:\n{update.stderr}"
+    assert (project / ".git" / "custom-hooks" / "pre-commit").is_file(), "the update deleted the project's own hook files"
+    assert "hook.prek-managed-post-checkout." not in _registered_hooks(project), "the update left post-checkout registered"
