@@ -76,4 +76,6 @@ pytest tests/test_template.py::TestProjectTypes::test_app_type_has_cli -v
 
 Conventional commits enforced by prek hook. Allowed types: `feat`, `fix`, `perf`, `build`, `chore`, `ci`, `docs`, `style`, `refactor`, `test`. `feat` = minor bump, most others = patch bump (aggressive, so template users get improvements via `copier update`).
 
+**A small docs-only fix lands straight on `main` with `but merge`, once approved; everything else goes through a PR.** A PR for a one-line README edit is only overhead, while a template change needs CI before it lands.
+
 **Releases are manual: `poe release` after the last merge, once CI on `main` is green.** It lists what `origin/main` would ship, dispatches the workflow and follows the run. Merging to `main` releases nothing. The release workflow used to run after every green CI on `main`, so a stack merged bottom-up cut one release per PR (decided 2026-10-21). The workflow refuses to run unless CI succeeded on the `main` commit it would release.
