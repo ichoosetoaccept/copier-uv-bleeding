@@ -533,8 +533,16 @@ def _register_hooks_in_git_config(project: Path) -> None:
         pytest.skip("this git is older than 2.54, so prek writes hook files anyway")
 
 
+def _register_hooks_and_lock_older_prek(project: Path) -> None:
+    """Hooks registered by a newer prek (Homebrew's, say) than the project locks."""
+    _register_hooks_in_git_config(project)
+    result = _run(["uv", "lock", "--upgrade-package", "prek==0.5.7"], project)
+    assert result.returncode == 0, f"uv lock failed: {result.stderr}"
+
+
 @pytest.mark.slow
-def test_update_survives_hooks_registered_in_git_config(tmp_path: Path) -> None:
+@pytest.mark.parametrize("before_commit", [_register_hooks_in_git_config, _register_hooks_and_lock_older_prek])
+def test_update_survives_hooks_registered_in_git_config(tmp_path: Path, before_commit: Callable[[Path], None]) -> None:
     """A plain `prek install` must not make the next update abort (DOT-1281).
 
     Copier disables hook files, not hooks registered in git's config, so a
@@ -542,7 +550,7 @@ def test_update_survives_hooks_registered_in_git_config(tmp_path: Path) -> None:
     The update has to replace the registrations with files before that point.
     """
     project = tmp_path / "proj"
-    update = _generate_and_update(project, ANSWERS, customise=True, before_commit=_register_hooks_in_git_config)
+    update = _generate_and_update(project, ANSWERS, customise=True, before_commit=before_commit)
     assert update.returncode == 0, f"copier update failed:\nstdout:\n{update.stdout}\nstderr:\n{update.stderr}"
     assert _conflicts(project), "without a conflicting file copier never runs the checkout this test is about"
     # Only the types the template installs: the baseline's pre-push stays registered,
