@@ -100,7 +100,7 @@ copier copy --trust "gh:detailobsessed/copier-uv-bleeding" /path/to/your/new/pro
 uvx copier copy --trust https://github.com/detailobsessed/copier-uv-bleeding.git my-project
 ```
 
-The template automatically runs `uv sync --upgrade` and `prek install` after scaffolding.
+The template automatically runs `uv sync --upgrade` after scaffolding, then prints the commands that set up git and its hooks.
 Create your source files in `src/<package_name>/` and tests in `tests/`.
 
 > **⚠️ Workflow permissions:** If semantic-release fails with 401 Unauthorized, your org or repo likely defaults `GITHUB_TOKEN` to read-only. See [Workflow Permissions](https://github.com/ichoosetoaccept/ci-components#workflow-permissions) in ci-components for the fix.

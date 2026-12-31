@@ -270,6 +270,10 @@ _tasks:
   # `old_copy` has. The destination is synced by `poe upgrade`, run after the
   # update has been reviewed.
   #
+  # From copier 9.19.2 the temp dirs are git repos before tasks run, so this guard
+  # no longer matches there. `uv run prek install` below then creates `uv.lock` and
+  # `.venv` in both of them instead; skip it in one and `uv.lock` is deleted again.
+  #
   # Every `.git` test here is `-e`, not `-d`: in a git worktree `.git` is a file,
   # and `-d` mistook such a project for a temp dir, so `uv sync --upgrade` re-locked
   # the real project against the bare template render (DOT-677).
@@ -281,7 +285,39 @@ _tasks:
   # here. A plain `uv run` re-locks against it, dropping every dependency the
   # project added, and `_skip_if_exists` keeps that lock (DOT-677). Without a lock
   # there is nothing to lose, and `--frozen` would fail the update.
-  - command: "if [ -e .git ]; then if [ -f uv.lock ]; then uv run --frozen prek install; else uv run prek install; fi; fi"
+  #
+  # `--git-dir` makes prek write hook files. On Git 2.54+ a plain `prek install`
+  # (0.6.1+) registers the hooks in git's config instead. Copier switches off hook
+  # files only (`core.hooksPath`) when it runs `git checkout` to merge a conflicting
+  # file, so a registered post-checkout hook fires there and aborts the update;
+  # GitButler never runs registered hooks at all (DOT-1281).
+  #
+  # prek refuses to write files while hooks are registered, so both scopes are
+  # cleared first, with `uvx`: the project may lock a prek too old to know `--scope`
+  # while a newer one from Homebrew registered the hooks. `uninstall` also deletes
+  # prek's hook files, so it is pointed at the default directory, never at the one a
+  # custom `core.hooksPath` names: nothing here would put those files back.
+  #
+  # When `core.hooksPath` points elsewhere, git ignores the files `--git-dir` writes,
+  # and a plain `prek install` registers the hooks again, so that install waits for
+  # the user. Compare directories, not whether the option is set: copier 9.19.2+ sets
+  # it to the default in its temp dirs, where this task has to run (see `uv sync`).
+  - command: |
+      if [ -e .git ]; then
+        frozen=""
+        if [ -f uv.lock ]; then frozen="--frozen"; fi
+        git_dir="$(git rev-parse --git-common-dir)"
+        mkdir -p "$git_dir/hooks"
+        for scope in repo worktree; do
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$(cd "$git_dir/hooks" && pwd)" \
+            uvx "prek>=0.6.1" uninstall --scope "$scope" >/dev/null 2>&1 || true
+        done
+        if [ "$(git rev-parse --git-path hooks)" -ef "$git_dir/hooks" ]; then
+          uv run $frozen prek install --git-dir "$git_dir"
+        else
+          echo "core.hooksPath is set: run 'uv run prek install' once this update is done."
+        fi
+      fi
     when: "{{ _copier_operation in ('update', 'recopy') }}"
   # GitHub repo settings — idempotent. Only where the project has its own .git:
   # without one (a fresh copy, copier's temp renders) `gh repo view` walks up to
@@ -289,10 +325,14 @@ _tasks:
   # `-e`, not `-d`: in a git worktree `.git` is a file.
   - command: "[ -e .git ] && command -v gh >/dev/null && gh repo view --json nameWithOwner -q .nameWithOwner >/dev/null 2>&1 && gh repo edit --delete-branch-on-merge --enable-auto-merge && echo '✓ Enabled delete-branch-on-merge and auto-merge' || true"
     when: "{{ repository_provider == 'github.com' }}"
-  # Copy — setup instructions
-  - command: "printf '\\n🎉 Project created!\\n\\n  ✓ Dependencies installed\\n\\nTo finish setup:\\n  git init && uv run prek install && uv run prek update\\n  Create your source files in src/ and tests/\\n'"
+  # Copy — setup instructions. With `core.hooksPath` set globally, git ignores the
+  # files `--git-dir` writes, so those users get the plain install.
+  - command: |
+      install="prek install --git-dir .git"
+      if git config --get core.hooksPath >/dev/null 2>&1; then install="prek install"; fi
+      printf '\n🎉 Project created!\n\n  ✓ Dependencies installed\n\nTo finish setup:\n  git init && uv run %s && uv run prek update\n  Create your source files in src/ and tests/\n' "$install"
     when: "{{ _copier_operation == 'copy' }}"
   # Update — confirms what copier itself did and names the next steps. Same .git
   # guard as above: only fire in the destination, never in the temp render dirs.
-  - command: "if [ -e .git ]; then printf '\\n🎉 Template updated!\\n\\n  ✓ Git hooks reinstalled\\n\\nNext:\\n  Review git diff and resolve any <<<<<<< markers\\n  poe upgrade  (uv sync --upgrade, prek update)\\n'; fi"
+  - command: "if [ -e .git ]; then printf '\\n🎉 Template updated!\\n\\nNext:\\n  Review git diff and resolve any <<<<<<< markers\\n  poe upgrade  (uv sync --upgrade, prek update)\\n'; fi"
     when: "{{ _copier_operation in ('update', 'recopy') }}"

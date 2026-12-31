@@ -517,3 +517,68 @@ def test_update_leaves_the_project_lock_alone(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert 'name = "attrs"' in (project / "uv.lock").read_text()
     assert _run(["git", "diff", "--exit-code", "--", "uv.lock"], project).returncode == 0, "the update changed uv.lock"
+
+
+def _registered_hooks(project: Path) -> str:
+    """prek hooks registered in git's config, which copier cannot switch off."""
+    return _run(["git", "config", "--get-regexp", r"^hook\.prek-managed"], project).stdout
+
+
+def _register_hooks_in_git_config(project: Path) -> None:
+    """What a plain `prek install` does from prek 0.6.1 on Git 2.54+."""
+    assert _run(["git", "init", "-q", "-b", "main"], project).returncode == 0
+    result = _run(["uvx", "prek>=0.6.1", "install"], project)
+    assert result.returncode == 0, f"prek install failed: {result.stderr}"
+    if not _registered_hooks(project):
+        pytest.skip("this git is older than 2.54, so prek writes hook files anyway")
+
+
+def _register_hooks_and_lock_older_prek(project: Path) -> None:
+    """Hooks registered by a newer prek (Homebrew's, say) than the project locks."""
+    _register_hooks_in_git_config(project)
+    result = _run(["uv", "lock", "--upgrade-package", "prek==0.5.7"], project)
+    assert result.returncode == 0, f"uv lock failed: {result.stderr}"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("before_commit", [_register_hooks_in_git_config, _register_hooks_and_lock_older_prek])
+def test_update_survives_hooks_registered_in_git_config(tmp_path: Path, before_commit: Callable[[Path], None]) -> None:
+    """A plain `prek install` must not make the next update abort (DOT-1281).
+
+    Copier disables hook files, not hooks registered in git's config, so a
+    registered post-checkout hook fires while copier merges a conflicting file.
+    The update has to replace the registrations with files before that point.
+    """
+    project = tmp_path / "proj"
+    update = _generate_and_update(project, ANSWERS, customise=True, before_commit=before_commit)
+    assert update.returncode == 0, f"copier update failed:\nstdout:\n{update.stdout}\nstderr:\n{update.stderr}"
+    assert _conflicts(project), "without a conflicting file copier never runs the checkout this test is about"
+    # Only the types the template installs: the baseline's pre-push stays registered,
+    # since prek cannot tell it from one the project added itself.
+    registered = _registered_hooks(project)
+    for hook in ("commit-msg", "post-checkout", "post-merge", "post-rewrite", "pre-commit"):
+        assert f"hook.prek-managed-{hook}." not in registered, f"the update left {hook} registered in git's config"
+        assert (project / ".git" / "hooks" / hook).is_file(), f"the update wrote no {hook} hook file"
+
+
+def _install_hook_files_in_custom_directory(project: Path) -> None:
+    """prek's hook files in a custom, untracked directory, plus registered hooks.
+
+    Untracked matters: copier puts a deleted file back when the project committed it.
+    """
+    _register_hooks_in_git_config(project)
+    assert _run(["git", "config", "core.hooksPath", ".git/custom-hooks"], project).returncode == 0
+    # 0.5.7 predates registering, so it writes files wherever `core.hooksPath` points.
+    result = _run(["uvx", "prek==0.5.7", "install"], project)
+    assert result.returncode == 0, f"prek install failed: {result.stderr}"
+    assert (project / ".git" / "custom-hooks" / "pre-commit").is_file(), "prek wrote no hook file to start from"
+
+
+@pytest.mark.slow
+def test_update_keeps_hook_files_in_a_custom_directory(tmp_path: Path) -> None:
+    """`prek uninstall` deletes files too, and nothing puts these back."""
+    project = tmp_path / "proj"
+    update = _generate_and_update(project, ANSWERS, customise=True, before_commit=_install_hook_files_in_custom_directory)
+    assert update.returncode == 0, f"copier update failed:\nstdout:\n{update.stdout}\nstderr:\n{update.stderr}"
+    assert (project / ".git" / "custom-hooks" / "pre-commit").is_file(), "the update deleted the project's own hook files"
+    assert "hook.prek-managed-post-checkout." not in _registered_hooks(project), "the update left post-checkout registered"
